@@ -12,7 +12,7 @@
       "/^\\.github/workflows/[^/]+\\.ya?ml$/"
     ]
   },
-  "platformAutomerge": false,
+  "platformAutomerge": true,
   "packageRules": [
     {
       "description": "Pin GitHub Actions digests without release age delay and automerge immediately",
