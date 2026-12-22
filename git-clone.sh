@@ -122,6 +122,13 @@ _resolve_project_dir() {
     local tmp_dir="$1"
     local root_rel candidate
 
+    # With ATP_TESTS_IGNORE_STRUCTURE=true the clone root is the project root: no candidate search.
+    if _is_ignore_structure; then
+        export PROJECT_DIR="$tmp_dir"
+        echo "✅ Project directory set to: $PROJECT_DIR (ATP_TESTS_IGNORE_STRUCTURE=true)"
+        return 0
+    fi
+
     for root_rel in "${PROJECT_ROOT_CANDIDATES[@]}"; do
         root_rel="${root_rel#"${root_rel%%[![:space:]]*}"}"
         root_rel="${root_rel%"${root_rel##*[![:space:]]}"}"
