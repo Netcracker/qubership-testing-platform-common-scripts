@@ -194,14 +194,16 @@ function convertBrunoReport(brunoReportPath, allureResultsDir, collectionName, c
   // Bruno report often has no per-request timestamp; lay requests out sequentially
   // (ending "now") so retries get strictly increasing start times and Allure picks the last one.
   const durationOf = t => t.response?.responseTime ?? t.duration ?? 0;
-  let cursor = Date.now() - results.reduce((sum, t) => sum + durationOf(t) + 1, 0);
+  // runDuration (seconds) covers the whole request run, including script waits that responseTime misses.
+  const slotOf = t => Number.isFinite(t.runDuration) ? Math.ceil(t.runDuration * 1000) : durationOf(t);
+  let cursor = Date.now() - results.reduce((sum, t) => sum + slotOf(t) + 1, 0);
 
   let count = 0;
   for (const test of results) {
     const id = randomUUID();
     const duration = durationOf(test);
     const timestamp = test.timestamp ? new Date(test.timestamp).getTime() : cursor;
-    cursor = Math.max(cursor, timestamp) + duration + 1;
+    cursor = Math.max(cursor, timestamp) + slotOf(test) + 1;
 
     const parts = splitPathParts(test.path);
     const parentSuite = "Backend (Bruno)";
