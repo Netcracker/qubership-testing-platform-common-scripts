@@ -438,7 +438,8 @@ run_collection_body() {
         "$bruno_report_path" \
         "$PATH_TO_ALLURE_RESULTS" \
         "$collection_name" \
-        "$collection_root"
+        "$collection_root" \
+        "$raw_log_path"
     fi
     echo "🏁 COLLECTION FULLY FINISHED collection=${collection_name} pid=$$ time=$(date '+%H:%M:%S')"
   else
