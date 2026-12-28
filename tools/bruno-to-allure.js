@@ -112,6 +112,40 @@ function parseBrunoResults(brunoReport) {
   throw new Error("Invalid Bruno report format");
 }
 
+function hasHttpStatus(responseStatus) {
+  if (responseStatus === undefined || responseStatus === null || responseStatus === "") {
+    return false;
+  }
+  const raw = String(responseStatus).toLowerCase();
+  if (raw === "error" || raw === "skipped" || raw === "skip") {
+    return false;
+  }
+  const numeric = Number(responseStatus);
+  return Number.isFinite(numeric) && numeric > 0;
+}
+
+function assertionCount(test) {
+  return (
+    (test.preRequestTestResults || []).length +
+    (test.testResults || []).length +
+    (test.postResponseTestResults || []).length +
+    (test.assertionResults || []).length
+  );
+}
+
+// Transport / infra failure: Bruno returns status "error" (or an error field)
+// with no HTTP status and no executed assertions — not a product defect.
+function isTransportError(test, assertionsFailed = false) {
+  if (assertionsFailed || assertionCount(test) > 0) {
+    return false;
+  }
+  if (hasHttpStatus(test.response?.status)) {
+    return false;
+  }
+  const raw = String(test.status || "").toLowerCase();
+  return raw === "error" || Boolean(test.error);
+}
+
 function mapBrunoStatus(test, assertionsFailed) {
   const raw = String(test.status || "").toLowerCase();
   const responseStatus = String(test.response?.status ?? "").toLowerCase();
@@ -121,10 +155,66 @@ function mapBrunoStatus(test, assertionsFailed) {
   if (assertionsFailed) {
     return "failed";
   }
+  if (isTransportError(test, assertionsFailed)) {
+    return "broken";
+  }
   if (raw === "pass" || raw === "passed") {
     return "passed";
   }
   return "failed";
+}
+
+function buildStatusDetails(test, finalStatus, failedAssertions) {
+  if (finalStatus !== "failed" && finalStatus !== "broken") {
+    return undefined;
+  }
+
+  if (failedAssertions?.length) {
+    return {
+      message: failedAssertions.map(r =>
+        `${r.description || "Test"}: ${r.error || ""}`
+      ).join("\n") || "Test failed",
+      trace: failedAssertions.map(r =>
+        `Status: ${r.status || "Failed"}\nDescription: ${r.description || "No description"}\nError: ${r.error || "No details"}\nActual: ${r.actual}\nExpected: ${r.expected}`
+      ).join("\n") || "No details"
+    };
+  }
+
+  const errorText = String(test.error || "").trim();
+  if (errorText) {
+    const method = test.request?.method || "GET";
+    const url = test.request?.url || "n/a";
+    return {
+      message: errorText,
+      trace: `${method} ${url}\n${errorText}`
+    };
+  }
+
+  return {
+    message: "Test failed",
+    trace: "No details"
+  };
+}
+
+function formatTransportErrorLogLine(test) {
+  const method = test.request?.method || "GET";
+  const url = test.request?.url || "n/a";
+  const name = test.name || test.path || "unknown";
+  const errorText = String(test.error || "Request failed with no HTTP response").trim();
+  return `[transport-error] ${name} | ${method} ${url} | ${errorText}`;
+}
+
+function appendTransportErrorsToRawLog(results, rawLogPath) {
+  if (!rawLogPath) return;
+
+  const lines = results
+    .filter(test => isTransportError(test))
+    .map(formatTransportErrorLogLine);
+
+  if (lines.length === 0) return;
+
+  const block = `\n--- Bruno transport errors ---\n${lines.join("\n")}\n`;
+  fs.appendFileSync(rawLogPath, block, "utf8");
 }
 
 function isDebugHttpMode() {
@@ -177,7 +267,7 @@ function extractBody(data) {
   return data || {};
 }
 
-function convertBrunoReport(brunoReportPath, allureResultsDir, collectionName, collectionDir) {
+function convertBrunoReport(brunoReportPath, allureResultsDir, collectionName, collectionDir, rawLogPath) {
   if (!fs.existsSync(allureResultsDir)) {
     fs.mkdirSync(allureResultsDir, { recursive: true });
   }
@@ -190,6 +280,8 @@ function convertBrunoReport(brunoReportPath, allureResultsDir, collectionName, c
     console.log(`ℹ️ No reportable Bruno requests in ${collectionName} — skipping Allure conversion`);
     return 0;
   }
+
+  appendTransportErrorsToRawLog(results, rawLogPath);
 
   // Bruno report often has no per-request timestamp; lay requests out sequentially
   // (ending "now") so retries get strictly increasing start times and Allure picks the last one.
@@ -239,10 +331,14 @@ function convertBrunoReport(brunoReportPath, allureResultsDir, collectionName, c
         attachments: [{ name: "Request", source: requestFilename, type: "application/json" }]
       });
 
+      const responseStepStatus = assertionsFailed
+        ? "failed"
+        : (finalStatus === "broken" ? "broken" : "passed");
       steps.push({
         name: "Response",
-        status: assertionsFailed ? "failed" : "passed",
+        status: responseStepStatus,
         stage: "finished",
+        statusDetails: finalStatus === "broken" ? buildStatusDetails(test, finalStatus, failedAssertions) : undefined,
         attachments: [{ name: "Response", source: responseFilename, type: "application/json" }]
       });
     }
@@ -253,14 +349,7 @@ function convertBrunoReport(brunoReportPath, allureResultsDir, collectionName, c
       name: test.name || `${test.request?.method || "GET"} ${test.request?.url || ""}`,
       fullName: `${packageName}.${test.name || "test"}`,
       status: finalStatus,
-      statusDetails: finalStatus === "failed" ? {
-        message: failedAssertions?.map(r =>
-          `${r.description || "Test"}: ${r.error || ""}`
-        ).join("\n") || "Test failed",
-        trace: failedAssertions?.map(r =>
-          `Status: ${r.status || "Failed"}\nDescription: ${r.description || "No description"}\nError: ${r.error || "No details"}\nActual: ${r.actual}\nExpected: ${r.expected}`
-        ).join("\n") || "No details"
-      } : undefined,
+      statusDetails: buildStatusDetails(test, finalStatus, failedAssertions),
       steps: steps,
       parameters: [
         { name: "Method", value: test.request?.method || "GET" },
@@ -309,9 +398,10 @@ function main() {
   const allureResultsDir = args[1] || path.join(__dirname, "allure-results");
   const collectionName = args[2] || "unknown-collection";
   const collectionDir = args[3];
+  const rawLogPath = args[4];
 
   try {
-    convertBrunoReport(brunoReportPath, allureResultsDir, collectionName, collectionDir);
+    convertBrunoReport(brunoReportPath, allureResultsDir, collectionName, collectionDir, rawLogPath);
   } catch (error) {
     console.error(`❌ Error processing Bruno report: ${error.message}`);
     process.exit(1);
@@ -325,6 +415,7 @@ if (require.main === module) {
 module.exports = {
   convertBrunoReport,
   isEnvironmentOrMetaFile,
+  isTransportError,
   mapBrunoStatus,
   parseBrunoAllureLabels,
   parseBrunoResults,
