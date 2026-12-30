@@ -131,6 +131,10 @@ while IFS= read -r row; do
             log_error "✗ $test_name"
             printf '%s\n' "❌ FAILED${retry_hint} | $test_name" >> "$TEST_DETAILS_FILE"
             ;;
+        "broken")
+            log_error "💥 $test_name"
+            printf '%s\n' "💥 BROKEN${retry_hint} | $test_name" >> "$TEST_DETAILS_FILE"
+            ;;
         "skipped")
             skipped_tests=$((skipped_tests + 1))
             log_warning "⚠ $test_name"
