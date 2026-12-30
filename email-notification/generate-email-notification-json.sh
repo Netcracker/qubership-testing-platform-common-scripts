@@ -124,6 +124,7 @@ generate_email_notification_json() {
                   | (
                       if $w.status == "passed" then "PASSED"
                       elif $w.status == "failed" then "FAILED"
+                      elif $w.status == "broken" then "BROKEN"
                       elif $w.status == "skipped" then "SKIPPED"
                       else "UNKNOWN" end
                     ) as $base
@@ -149,6 +150,7 @@ generate_email_notification_json() {
                       emoji: (
                         if $w.status == "passed" then "✅"
                         elif $w.status == "failed" then "❌"
+                        elif $w.status == "broken" then "💥"
                         elif $w.status == "skipped" then "⚠️"
                         else "❓" end
                       )

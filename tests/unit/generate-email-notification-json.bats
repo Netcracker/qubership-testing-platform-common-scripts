@@ -124,3 +124,11 @@ generator_cmd() {
     jq empty "$OUTPUT_FILE"
     [ "$(jq -r '.test_results.overall_status' "$OUTPUT_FILE")" = "FAILED" ]
 }
+
+@test "maps Allure broken status to BROKEN in test_details" {
+    printf '{"uuid":"b1","historyId":"hBroken","name":"Transport fail","status":"broken","start":1,"stop":2}' >"$ALLURE_DIR/b1-result.json"
+
+    run bash -c "$(generator_cmd)"
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '.test_details[0].status' "$OUTPUT_FILE")" = "BROKEN" ]
+}
